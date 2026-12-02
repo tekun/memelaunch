@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memelaunch Open Data</title>
+<style>
+:root{
+  color-scheme: light;
+  --surface-0:#f7f7f5; --surface-1:#ffffff; --border:#e2e2de;
+  --text-primary:#191919; --text-secondary:#666666; --grid:#ececec;
+  --series-1:#257de0; --series-2:#f47230; --series-3:#00b894;
+  --pos:#257de0; --neg:#ec4647;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme: dark;
+    --surface-0:#111111; --surface-1:#191919; --border:#2e2e2e;
+    --text-primary:#efefef; --text-secondary:#9c9c9c; --grid:#2a2a2a;
+    --series-1:#338ced; --series-2:#e76624; --series-3:#00a888;
+    --pos:#338ced; --neg:#eb6263;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --surface-0:#111111; --surface-1:#191919; --border:#2e2e2e;
+  --text-primary:#efefef; --text-secondary:#9c9c9c; --grid:#2a2a2a;
+  --series-1:#338ced; --series-2:#e76624; --series-3:#00a888;
+  --pos:#338ced; --neg:#eb6263;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--surface-0);color:var(--text-primary);
+  font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:32px 16px 64px}
+h1{font-size:28px;margin:0 0 4px;letter-spacing:-.01em}
+h2{font-size:18px;margin:0 0 4px}
+p.lede{color:var(--text-secondary);margin:0 0 24px;max-width:760px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:24px}
+.kpi{background:var(--surface-1);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+.kpi .v{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums}
+.kpi .l{color:var(--text-secondary);font-size:13px}
+.card{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;padding:18px 18px 10px;margin-bottom:18px}
+.card .sub{color:var(--text-secondary);font-size:13px;margin:0 0 10px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media (max-width:820px){.grid2{grid-template-columns:1fr}}
+.chart{width:100%;min-height:120px}
+details{margin:6px 0 8px}
+summary{cursor:pointer;color:var(--text-secondary);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--border)}
+th{color:var(--text-secondary);font-weight:600}
+.tablewrap{overflow-x:auto}
+.note{color:var(--text-secondary);font-size:13px}
+.vg-tooltip{font-family:inherit!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Memelaunch Open Data</h1>
+  <p class="lede" id="lede"></p>
+  <section class="kpis" id="kpis"></section>
+
+  <section class="card">
+    <h2>What happens after a token graduates</h2>
+    <p class="sub">Share of graduated tokens above the entry price, or down at least 50% / 90%, at each horizon after detection. Entry = first observed price (~30-90 s after graduation).</p>
+    <div id="c_horizon" class="chart"></div>
+    <details><summary>Table view</summary><div class="tablewrap" id="t_horizon"></div></details>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>Return after 1 hour</h2>
+      <p class="sub">Distribution of 1h return from entry, 10-point buckets (clipped at +300%).</p>
+      <div id="c_hist" class="chart"></div>
+    </section>
+    <section class="card">
+      <h2>Graduations per day</h2>
+      <p class="sub">Tokens recorded per UTC day. Gaps are recorder downtime, not market silence.</p>
+      <div id="c_daily" class="chart"></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>What predicts surviving the first hour?</h2>
+    <p class="sub">ROC AUC of each feature observed at graduation for "still above -50% after 1 hour". 0.50 = coin flip. Bars to the right: higher value, better survival; to the left: higher value, worse survival.</p>
+    <div id="c_pred" class="chart"></div>
+    <details><summary>Table view (incl. 24h sample and stability across halves)</summary><div class="tablewrap" id="t_pred"></div></details>
+  </section>
+
+  <section class="card">
+    <h2>Survival rate by quintile, strongest features</h2>
+    <p class="sub">Share of tokens still above -50% after 1 hour, per quintile of the feature (Q1 = lowest).</p>
+    <div id="c_quint" class="chart"></div>
+  </section>
+
+  <p class="note" id="foot"></p>
+</main>
+<script>/*__VENDOR__*/</script>
+<script>
+const DATA = __DATA__;
+const S = DATA.summary;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmtPct = v => (v==null?'n/a':v.toFixed(1)+'%');
+const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+document.getElementById('lede').textContent =
+  `${S.n_tokens.toLocaleString()} Solana tokens recorded at graduation (${S.n_pumpfun.toLocaleString()} from pump.fun), `
+  + `${S.first_utc.slice(0,10)} to ${S.last_utc.slice(0,10)}. Prices tracked every ~20 s for ~90 minutes; `
+  + `24h outcome from hourly candles for a random sample of ${S.n_with_24h.toLocaleString()}.`;
+
+const kpis = [
+  [S.n_tokens.toLocaleString(), 'graduations recorded'],
+  [fmtPct(S.share_loss_50['1h']), 'down >=50% after 1 hour'],
+  [fmtPct(S.share_dead_90['24h']), 'down >=90% after 24 hours'],
+  [fmtPct(S.share_above_entry['24h']), 'above entry after 24 hours'],
+  [fmtPct(S.share_peak_2x_1h), 'touched 2x within the first hour'],
+  [Math.round(S.median_peak_s_1h/60)+' min', 'median time to 1h peak'],
+];
+document.getElementById('kpis').innerHTML = kpis.map(([v,l]) =>
+  `<div class="kpi"><div class="v">${esc(v)}</div><div class="l">${esc(l)}</div></div>`).join('');
+
+function table(el, rows, cols){
+  document.getElementById(el).innerHTML = '<table><thead><tr>' + cols.map(c=>`<th>${esc(c[1])}</th>`).join('')
+    + '</tr></thead><tbody>' + rows.map(r=>'<tr>'+cols.map(c=>`<td>${esc(c[2]?c[2](r[c[0]]):r[c[0]])}</td>`).join('')+'</tr>').join('')
+    + '</tbody></table>';
+}
+const p1 = v => v==null?'n/a':(v*100).toFixed(1)+'%';
+const a3 = v => v==null?'n/a':Number(v).toFixed(3);
+table('t_horizon', DATA.horizon, [['horizon','Horizon'],['metric','Metric'],['share','Share',p1],['n','Tokens']]);
+table('t_pred', DATA.pred, [['label','Feature'],['auc','AUC 1h',a3],['n','n (1h)'],['auc24','AUC 24h (sample)',a3],['first','AUC 1h, first half',a3],['second','AUC 1h, second half',a3]]);
+
+function config(){
+  return {
+    background: null,
+    font: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+    view: {stroke: null},
+    axis: {labelColor: css('--text-secondary'), titleColor: css('--text-secondary'), gridColor: css('--grid'),
+           domainColor: css('--grid'), tickColor: css('--grid'), labelFontSize: 12, titleFontSize: 12, titleFontWeight: 500},
+    legend: {labelColor: css('--text-primary'), titleColor: css('--text-secondary'), labelFontSize: 12, orient: 'top', labelLimit: 320},
+    header: {labelColor: css('--text-primary'), labelFontSize: 12},
+    text: {color: css('--text-primary')}
+  };
+}
+const opts = {actions: false, renderer: 'svg', tooltip: {theme: 'custom'}};
+
+function specs(){
+  const c1 = css('--series-1'), c2 = css('--series-2'), c3 = css('--series-3');
+  return {
+    c_horizon: {
+      width: 'container', height: 260, data: {values: DATA.horizon}, config: config(),
+      encoding: {
+        x: {field: 'horizon', type: 'ordinal', sort: {field: 'order'}, title: null, axis: {labelAngle: 0}},
+        y: {field: 'share', type: 'quantitative', axis: {format: '.0%'}, title: 'Share of tokens', scale: {domain: [0, 1]}},
+        color: {field: 'metric', type: 'nominal', title: null,
+                scale: {domain: ['above entry', 'lost >=50%', 'lost >=90%'], range: [c1, c2, c3]}}
+      },
+      layer: [
+        {mark: {type: 'line', strokeWidth: 2}},
+        {mark: {type: 'point', filled: true, size: 70, stroke: css('--surface-1'), strokeWidth: 2},
+         encoding: {tooltip: [{field: 'horizon'}, {field: 'metric'}, {field: 'share', format: '.1%'}, {field: 'n', title: 'tokens'}]}},
+        {transform: [{filter: "datum.order == 3"}],
+         mark: {type: 'text', align: 'left', dx: 8, fontSize: 12},
+         encoding: {text: {field: 'share', format: '.0%'}, color: {value: css('--text-primary')}}}
+      ]
+    },
+    c_hist: {
+      width: 'container', height: 220, data: {values: DATA.hist}, config: config(),
+      mark: {type: 'bar', color: c1, cornerRadiusTopLeft: 2, cornerRadiusTopRight: 2},
+      encoding: {
+        x: {field: 'from', type: 'quantitative', bin: {binned: true, step: 10}, title: '1h return (%)'},
+        x2: {field: 'to'},
+        y: {field: 'count', type: 'quantitative', title: 'Tokens'},
+        tooltip: [{field: 'from', title: 'from %'}, {field: 'to', title: 'to %'}, {field: 'count', title: 'tokens'}]
+      }
+    },
+    c_daily: {
+      width: 'container', height: 220, data: {values: DATA.daily}, config: config(),
+      mark: {type: 'bar', color: c1, cornerRadiusTopLeft: 2, cornerRadiusTopRight: 2},
+      encoding: {
+        x: {field: 'day', type: 'temporal', timeUnit: 'utcyearmonthdate', title: null, axis: {format: '%b %d', labelAngle: 0, tickCount: 6}},
+        y: {field: 'n', type: 'quantitative', title: 'Graduations'},
+        tooltip: [{field: 'day', title: 'day (UTC)'}, {field: 'n', title: 'graduations'}, {field: 'surv', title: 'survived 1h', format: '.1%'}]
+      }
+    },
+    c_pred: {
+      width: 'container', height: {step: 22}, data: {values: DATA.pred}, config: config(),
+      transform: [{calculate: "datum.auc >= 0.5 ? 'higher value = better survival' : 'higher value = worse survival'", as: 'dir'}],
+      encoding: {
+        y: {field: 'label', type: 'nominal', sort: {field: 'auc', op: 'max', order: 'descending'}, title: null, axis: {labelLimit: 300}},
+        x: {field: 'auc', type: 'quantitative', scale: {domain: [0.3, 0.7]}, title: 'ROC AUC (0.5 = no signal)', axis: {tickCount: 8}},
+        x2: {datum: 0.5}
+      },
+      layer: [
+        {mark: {type: 'bar', cornerRadius: 2, height: 14},
+         encoding: {color: {field: 'dir', type: 'nominal', title: null,
+                            scale: {domain: ['higher value = better survival', 'higher value = worse survival'], range: [css('--pos'), css('--neg')]}},
+                    tooltip: [{field: 'label', title: 'feature'}, {field: 'auc', title: 'AUC 1h', format: '.3f'}, {field: 'n'},
+                              {field: 'auc24', title: 'AUC 24h', format: '.3f'}, {field: 'first', title: '1st half', format: '.3f'}, {field: 'second', title: '2nd half', format: '.3f'}]}},
+        {mark: {type: 'rule', strokeDash: [3, 3]}, encoding: {x: {datum: 0.5}, x2: null, y: null, color: {value: css('--text-secondary')}}}
+      ]
+    },
+    c_quint: {
+      data: {values: DATA.quint}, config: config(),
+      facet: {field: 'feature', type: 'nominal', title: null, header: {labelAnchor: 'start', labelFontWeight: 600}},
+      columns: 2,
+      resolve: {scale: {x: 'independent'}},
+      spec: {
+        width: 220, height: 150,
+        mark: {type: 'bar', color: c1, cornerRadiusTopLeft: 2, cornerRadiusTopRight: 2},
+        encoding: {
+          x: {field: 'bin', type: 'ordinal', title: null, axis: {labelAngle: -30, labelLimit: 110}, sort: null},
+          y: {field: 'rate', type: 'quantitative', axis: {format: '.0%'}, title: 'Survived 1h'},
+          tooltip: [{field: 'feature'}, {field: 'bin'}, {field: 'rate', format: '.1%', title: 'survived 1h'}, {field: 'n', title: 'tokens'}]
+        }
+      }
+    }
+  };
+}
+
+function render(){
+  const sp = specs();
+  for (const id in sp) vegaEmbed('#' + id, sp[id], opts).catch(e => {
+    document.getElementById(id).textContent = 'Chart failed to render: ' + e.message;
+  });
+}
+render();
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+document.getElementById('foot').textContent =
+  'Open data, CC BY 4.0. Not financial advice. Methodology and limitations: see README in the repository.';
+</script>
+</body>
+</html>
